@@ -2,11 +2,15 @@ package com.example.contact_app_recycler_view
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.provider.ContactsContract
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
@@ -24,11 +28,23 @@ class MainActivity : AppCompatActivity(), ContactAdapter.OnContactActionListener
     private lateinit var btnSave: Button
     private lateinit var btnLoadContacts: Button
     private lateinit var recyclerViewContacts: RecyclerView
+    private lateinit var etSearch: EditText
+    private lateinit var btnSort: Button
+    private lateinit var ivProfileImage: ImageView
+    private lateinit var btnPickPhoto: Button
 
     private lateinit var contactAdapter: ContactAdapter
     private val contactList = mutableListOf<Contact>()
 
-    // for contact loading permission request
+    private var selectedImageUri: Uri? = null
+    private var pendingImageCallback: ((Uri) -> Unit)? = null
+
+    private val pickImageLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        uri?.let { pendingImageCallback?.invoke(it) }
+    }
+
     private val requestContactsPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
             if (isGranted) {
@@ -43,12 +59,15 @@ class MainActivity : AppCompatActivity(), ContactAdapter.OnContactActionListener
         enableEdgeToEdge()
         setContentView(R.layout.activity_main)
 
-        // Initialize UI components
         etName = findViewById(R.id.etName)
         etPhone = findViewById(R.id.etPhone)
         btnSave = findViewById(R.id.btnSave)
         btnLoadContacts = findViewById(R.id.btnLoadContacts)
         recyclerViewContacts = findViewById(R.id.recyclerViewContacts)
+        etSearch = findViewById(R.id.etSearch)
+        btnSort = findViewById(R.id.btnSort)
+        ivProfileImage = findViewById(R.id.ivProfileImage)
+        btnPickPhoto = findViewById(R.id.btnPickPhoto)
 
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -56,38 +75,53 @@ class MainActivity : AppCompatActivity(), ContactAdapter.OnContactActionListener
             insets
         }
 
-        // Setup RecyclerView
         contactAdapter = ContactAdapter(contactList, this)
         recyclerViewContacts.layoutManager = LinearLayoutManager(this)
         recyclerViewContacts.adapter = contactAdapter
 
-        // Button Click Listeners
-        btnSave.setOnClickListener {
-            saveContact()
+        btnSave.setOnClickListener { saveContact() }
+        btnLoadContacts.setOnClickListener { checkPermissionAndLoadContacts() }
+
+        btnPickPhoto.setOnClickListener {
+            pendingImageCallback = { uri ->
+                selectedImageUri = uri
+                ivProfileImage.setImageURI(uri)
+            }
+            pickImageLauncher.launch("image/*")
         }
 
-        btnLoadContacts.setOnClickListener {
-            checkPermissionAndLoadContacts()
+        btnSort.setOnClickListener {
+            contactList.sortBy { it.name.lowercase() }
+            contactAdapter.refreshFilter()
+            Toast.makeText(this, "Sorted A-Z", Toast.LENGTH_SHORT).show()
         }
+
+        etSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                contactAdapter.filter(s?.toString() ?: "")
+            }
+        })
     }
 
     private fun saveContact() {
         val name = etName.text.toString().trim()
         val phone = etPhone.text.toString().trim()
 
-        if (!validateInputs(name, phone, etName, etPhone)) {
-            return
-        }
+        if (!validateInputs(name, phone, etName, etPhone)) return
 
-        val newContact = Contact(name, phone)
+        val newContact = Contact(name, phone, selectedImageUri)
         contactList.add(newContact)
-        contactAdapter.notifyItemInserted(contactList.size - 1)
-        recyclerViewContacts.scrollToPosition(contactList.size - 1)
+        contactAdapter.refreshFilter()
+        recyclerViewContacts.scrollToPosition(contactAdapter.itemCount - 1)
 
         Toast.makeText(this, "Contact saved successfully", Toast.LENGTH_SHORT).show()
 
         etName.text.clear()
         etPhone.text.clear()
+        selectedImageUri = null
+        ivProfileImage.setImageResource(R.drawable.ic_default_contact)
         etName.requestFocus()
     }
 
@@ -110,27 +144,25 @@ class MainActivity : AppCompatActivity(), ContactAdapter.OnContactActionListener
         return isValid
     }
 
-    override fun onItemClick(position: Int) {
-        val contact = contactList[position]
+    override fun onItemClick(contact: Contact) {
         Toast.makeText(this, "Contact: ${contact.name}\nPhone: ${contact.phone}", Toast.LENGTH_SHORT).show()
     }
 
-    override fun onEditClick(position: Int) {
-        showEditDialog(position)
+    override fun onEditClick(contact: Contact) {
+        showEditDialog(contact)
     }
 
-    override fun onDeleteClick(position: Int) {
-        showDeleteDialog(position)
+    override fun onDeleteClick(contact: Contact) {
+        showDeleteDialog(contact)
     }
 
-    private fun showDeleteDialog(position: Int) {
+    private fun showDeleteDialog(contact: Contact) {
         AlertDialog.Builder(this)
             .setTitle("Delete Contact")
             .setMessage("Are you sure you want to delete this contact?")
             .setPositiveButton("Yes") { _, _ ->
-                contactList.removeAt(position)
-                contactAdapter.notifyItemRemoved(position)
-                contactAdapter.notifyItemRangeChanged(position, contactList.size)
+                contactList.remove(contact)
+                contactAdapter.refreshFilter()
                 Toast.makeText(this, "Contact deleted", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("No", null)
@@ -198,19 +230,33 @@ class MainActivity : AppCompatActivity(), ContactAdapter.OnContactActionListener
 
         contactList.clear()
         contactList.addAll(loadedContacts)
-        contactAdapter.notifyDataSetChanged()
+        contactAdapter.refreshFilter()
 
         Toast.makeText(this, "${loadedContacts.size} contacts loaded", Toast.LENGTH_SHORT).show()
     }
 
-    private fun showEditDialog(position: Int) {
+    private fun showEditDialog(contact: Contact) {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.activity_dialog_edit_item, null)
         val etEditName = dialogView.findViewById<EditText>(R.id.etEditName)
         val etEditPhone = dialogView.findViewById<EditText>(R.id.etEditPhone)
+        val ivEditProfileImage = dialogView.findViewById<ImageView>(R.id.ivEditProfileImage)
+        val btnChangePhoto = dialogView.findViewById<Button>(R.id.btnChangePhoto)
 
-        val contact = contactList[position]
         etEditName.setText(contact.name)
         etEditPhone.setText(contact.phone)
+
+        var updatedImageUri: Uri? = contact.imageUri
+        if (updatedImageUri != null) {
+            ivEditProfileImage.setImageURI(updatedImageUri)
+        }
+
+        btnChangePhoto.setOnClickListener {
+            pendingImageCallback = { uri ->
+                updatedImageUri = uri
+                ivEditProfileImage.setImageURI(uri)
+            }
+            pickImageLauncher.launch("image/*")
+        }
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("Edit Contact")
@@ -228,7 +274,8 @@ class MainActivity : AppCompatActivity(), ContactAdapter.OnContactActionListener
             if (validateInputs(updatedName, updatedPhone, etEditName, etEditPhone)) {
                 contact.name = updatedName
                 contact.phone = updatedPhone
-                contactAdapter.notifyItemChanged(position)
+                contact.imageUri = updatedImageUri
+                contactAdapter.refreshFilter()
                 Toast.makeText(this, "Contact updated", Toast.LENGTH_SHORT).show()
                 dialog.dismiss()
             }

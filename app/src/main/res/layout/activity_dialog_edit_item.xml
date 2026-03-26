@@ -5,6 +5,34 @@
     android:orientation="vertical"
     android:padding="20dp">
 
+    <!-- Optional profile photo in edit dialog -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="16dp">
+
+        <ImageView
+            android:id="@+id/ivEditProfileImage"
+            android:layout_width="60dp"
+            android:layout_height="60dp"
+            android:background="@drawable/bg_circle_gray"
+            android:padding="8dp"
+            android:scaleType="centerCrop"
+            android:src="@drawable/ic_default_contact"
+            android:clipToOutline="true" />
+
+        <Button
+            android:id="@+id/btnChangePhoto"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:text="Change Photo"
+            android:textAllCaps="false" />
+
+    </LinearLayout>
+
     <EditText
         android:id="@+id/etEditName"
         android:layout_width="match_parent"
